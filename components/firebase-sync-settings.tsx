@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
 import { Textarea } from "@/components/ui/textarea"
-import { RefreshCw, Download, Save, CheckCircle, AlertCircle } from "lucide-react"
+import { RefreshCw, Download, Upload, Save, CheckCircle, AlertCircle } from "lucide-react"
 
 interface SyncConfig {
   firebase_config: Record<string, string> | null
@@ -46,6 +46,7 @@ export function FirebaseSyncSettings() {
   const [autoSync, setAutoSync] = useState(false)
   const [saving, setSaving] = useState(false)
   const [syncing, setSyncing] = useState(false)
+  const [uploading, setUploading] = useState(false)
   const [result, setResult] = useState<SyncResult | null>(null)
   const [jsonError, setJsonError] = useState("")
 
@@ -97,8 +98,29 @@ export function FirebaseSyncSettings() {
     }
   }
 
-  const handleImport = async () => {
+  const handleUpload = async () => {
     if (!configJson.trim() && !config?.firebase_config) {
+      setResult({ error: "Nhập Firebase config trước" })
+      return
+    }
+    if (configJson.trim() && !validateJson(configJson)) return
+    setUploading(true)
+    setResult(null)
+    try {
+      const firebaseConfig = configJson.trim() ? JSON.parse(configJson) : undefined
+      const res = await fetch("/api/firebase-sync", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ firebaseConfig }),
+      })
+      const data = await res.json()
+      setResult(data)
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  const handleImport = async () => {    if (!configJson.trim() && !config?.firebase_config) {
       setResult({ error: "Nhập Firebase config trước" })
       return
     }
@@ -202,15 +224,27 @@ export function FirebaseSyncSettings() {
             <Badge variant="outline">{formatDate(config?.last_sync_at ?? null)}</Badge>
           </div>
 
-          <Button
-            onClick={handleImport}
-            disabled={syncing}
-            variant="default"
-            className="w-full sm:w-auto"
-          >
-            <RefreshCw className={`w-4 h-4 mr-2 ${syncing ? "animate-spin" : ""}`} />
-            {syncing ? "Đang import..." : "Import từ Firebase ngay"}
-          </Button>
+          <div className="flex flex-wrap gap-3">
+            <Button
+              onClick={handleImport}
+              disabled={syncing || uploading}
+              variant="default"
+              className="w-full sm:w-auto"
+            >
+              <RefreshCw className={`w-4 h-4 mr-2 ${syncing ? "animate-spin" : ""}`} />
+              {syncing ? "Đang import..." : "Import từ Firebase ngay"}
+            </Button>
+
+            <Button
+              onClick={handleUpload}
+              disabled={uploading || syncing}
+              variant="outline"
+              className="w-full sm:w-auto"
+            >
+              <Upload className={`w-4 h-4 mr-2 ${uploading ? "animate-bounce" : ""}`} />
+              {uploading ? "Đang upload..." : "Upload lên Firebase"}
+            </Button>
+          </div>
 
           {result && (
             <div className={`rounded-lg border p-4 text-sm space-y-2 ${result.ok ? "border-green-200 bg-green-50 dark:bg-green-950/20" : "border-red-200 bg-red-50 dark:bg-red-950/20"}`}>

@@ -106,3 +106,83 @@ export async function PUT(req: Request) {
     return NextResponse.json({ error: e.message }, { status: 500 })
   }
 }
+
+// PATCH — export từ Postgres lên Firebase
+export async function PATCH(req: Request) {
+  try {
+    const body = await req.json()
+    let firebaseConfig = body.firebaseConfig
+    if (!firebaseConfig) {
+      const { rows } = await pool.query("SELECT firebase_config FROM firebase_sync_config WHERE id=1")
+      firebaseConfig = rows[0]?.firebase_config
+    }
+    if (!firebaseConfig) {
+      return NextResponse.json({ error: "Chưa có Firebase config" }, { status: 400 })
+    }
+
+    const { initializeApp, getApps } = await import("firebase/app")
+    const { getDatabase, ref, set } = await import("firebase/database")
+
+    const APP_NAME = "sync-source"
+    const app = getApps().find(a => a.name === APP_NAME) ?? initializeApp(firebaseConfig, APP_NAME)
+    const db = getDatabase(app)
+
+    let cameras = 0, bookings = 0, errors: string[] = []
+
+    // Export cameras
+    try {
+      const { rows } = await pool.query("SELECT * FROM cameras")
+      for (const row of rows) {
+        try {
+          const payload = {
+            ...(row.data ?? {}),
+            id: row.id,
+            name: row.name,
+            brand: row.brand,
+            model: row.model,
+            dailyRate: row.daily_rate,
+            status: row.status,
+            branchId: row.branch_id,
+            description: row.description,
+            imageUrl: row.image_url,
+          }
+          await set(ref(db, `cameras/${row.id}`), payload)
+          cameras++
+        } catch (e: any) { errors.push(`camera ${row.id}: ${e.message}`) }
+      }
+    } catch (e: any) { errors.push(`đọc cameras từ DB: ${e.message}`) }
+
+    // Export bookings
+    try {
+      const { rows } = await pool.query("SELECT * FROM bookings")
+      for (const row of rows) {
+        try {
+          const payload = {
+            id: row.id,
+            customerName: row.customer_name,
+            customerEmail: row.customer_email,
+            customerPhone: row.customer_phone,
+            cameraId: row.camera_id,
+            cameraName: row.camera_name,
+            startDate: row.start_date,
+            endDate: row.end_date,
+            totalDays: row.total_days,
+            dailyRate: row.daily_rate,
+            totalAmount: row.total_amount,
+            status: row.status,
+            createdAt: row.created_at,
+            adminNotes: row.admin_notes,
+            depositMethod: row.deposit_method,
+            branchId: row.branch_id,
+          }
+          await set(ref(db, `bookings/${row.id}`), payload)
+          bookings++
+        } catch (e: any) { errors.push(`booking ${row.id}: ${e.message}`) }
+      }
+    } catch (e: any) { errors.push(`đọc bookings từ DB: ${e.message}`) }
+
+    return NextResponse.json({ ok: true, cameras, bookings, errors })
+  } catch (e: any) {
+    return NextResponse.json({ error: e.message }, { status: 500 })
+  }
+}
