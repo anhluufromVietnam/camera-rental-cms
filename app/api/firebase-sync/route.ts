@@ -14,13 +14,14 @@ export async function GET() {
 // POST — lưu config
 export async function POST(req: Request) {
   try {
-    const { firebaseConfig, syncIntervalHours, autoSyncEnabled } = await req.json()
+    const { firebaseConfig, sourceUrl, syncIntervalHours, autoSyncEnabled } = await req.json()
     await pool.query(
       `INSERT INTO firebase_sync_config (id, firebase_config, sync_interval_hours, auto_sync_enabled)
        VALUES (1, $1, $2, $3)
        ON CONFLICT (id) DO UPDATE SET
          firebase_config=$1, sync_interval_hours=$2, auto_sync_enabled=$3, updated_at=NOW()`,
-      [JSON.stringify(firebaseConfig), syncIntervalHours ?? 24, autoSyncEnabled ?? false]
+      [JSON.stringify({ ...firebaseConfig, _sourceUrl: sourceUrl ?? firebaseConfig?.databaseURL }),
+       syncIntervalHours ?? 24, autoSyncEnabled ?? false]
     )
     return NextResponse.json({ ok: true })
   } catch (e: any) {
@@ -28,11 +29,20 @@ export async function POST(req: Request) {
   }
 }
 
-// PUT — trigger import từ Firebase vào Postgres
+async function getFirebaseDb(firebaseConfig: any, appName: string) {
+  const { initializeApp, getApps, deleteApp } = await import("firebase/app")
+  const { getDatabase } = await import("firebase/database")
+  // Xóa app cũ nếu có để tránh dùng nhầm config
+  const existing = getApps().find(a => a.name === appName)
+  if (existing) await deleteApp(existing)
+  const app = initializeApp(firebaseConfig, appName)
+  return getDatabase(app)
+}
+
+// PUT — import từ Firebase vào Postgres
 export async function PUT(req: Request) {
   try {
     const body = await req.json()
-    // firebaseConfig có thể từ body hoặc từ DB
     let firebaseConfig = body.firebaseConfig
     if (!firebaseConfig) {
       const { rows } = await pool.query("SELECT firebase_config FROM firebase_sync_config WHERE id=1")
@@ -42,13 +52,12 @@ export async function PUT(req: Request) {
       return NextResponse.json({ error: "Chưa có Firebase config" }, { status: 400 })
     }
 
-    // Dynamic import firebase-admin-free: dùng firebase client SDK phía server
-    const { initializeApp, getApps, getApp } = await import("firebase/app")
-    const { getDatabase, ref, get } = await import("firebase/database")
+    // Nếu có _sourceUrl riêng (database nguồn khác), dùng nó
+    const sourceUrl = body.sourceUrl ?? firebaseConfig._sourceUrl ?? firebaseConfig.databaseURL
+    const configForSource = { ...firebaseConfig, databaseURL: sourceUrl }
 
-    const APP_NAME = "sync-source"
-    const app = getApps().find(a => a.name === APP_NAME) ?? initializeApp(firebaseConfig, APP_NAME)
-    const db = getDatabase(app)
+    const { ref, get } = await import("firebase/database")
+    const db = await getFirebaseDb(configForSource, "sync-import-" + Date.now())
 
     let cameras = 0, bookings = 0, errors: string[] = []
 
@@ -98,7 +107,6 @@ export async function PUT(req: Request) {
       }
     } catch (e: any) { errors.push(`đọc bookings: ${e.message}`) }
 
-    // Cập nhật last_sync_at
     await pool.query("UPDATE firebase_sync_config SET last_sync_at=NOW() WHERE id=1")
 
     return NextResponse.json({ ok: true, cameras, bookings, errors })
@@ -120,62 +128,38 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "Chưa có Firebase config" }, { status: 400 })
     }
 
-    const { initializeApp, getApps } = await import("firebase/app")
-    const { getDatabase, ref, set } = await import("firebase/database")
-
-    const APP_NAME = "sync-source"
-    const app = getApps().find(a => a.name === APP_NAME) ?? initializeApp(firebaseConfig, APP_NAME)
-    const db = getDatabase(app)
+    const { ref, set } = await import("firebase/database")
+    const db = await getFirebaseDb(firebaseConfig, "sync-export-" + Date.now())
 
     let cameras = 0, bookings = 0, errors: string[] = []
 
-    // Export cameras
     try {
       const { rows } = await pool.query("SELECT * FROM cameras")
       for (const row of rows) {
         try {
-          const payload = {
+          await set(ref(db, `cameras/${row.id}`), {
             ...(row.data ?? {}),
-            id: row.id,
-            name: row.name,
-            brand: row.brand,
-            model: row.model,
-            dailyRate: row.daily_rate,
-            status: row.status,
-            branchId: row.branch_id,
-            description: row.description,
-            imageUrl: row.image_url,
-          }
-          await set(ref(db, `cameras/${row.id}`), payload)
+            id: row.id, name: row.name, brand: row.brand, model: row.model,
+            dailyRate: row.daily_rate, status: row.status, branchId: row.branch_id,
+            description: row.description, imageUrl: row.image_url,
+          })
           cameras++
         } catch (e: any) { errors.push(`camera ${row.id}: ${e.message}`) }
       }
     } catch (e: any) { errors.push(`đọc cameras từ DB: ${e.message}`) }
 
-    // Export bookings
     try {
       const { rows } = await pool.query("SELECT * FROM bookings")
       for (const row of rows) {
         try {
-          const payload = {
-            id: row.id,
-            customerName: row.customer_name,
-            customerEmail: row.customer_email,
-            customerPhone: row.customer_phone,
-            cameraId: row.camera_id,
-            cameraName: row.camera_name,
-            startDate: row.start_date,
-            endDate: row.end_date,
-            totalDays: row.total_days,
-            dailyRate: row.daily_rate,
-            totalAmount: row.total_amount,
-            status: row.status,
-            createdAt: row.created_at,
-            adminNotes: row.admin_notes,
-            depositMethod: row.deposit_method,
-            branchId: row.branch_id,
-          }
-          await set(ref(db, `bookings/${row.id}`), payload)
+          await set(ref(db, `bookings/${row.id}`), {
+            id: row.id, customerName: row.customer_name, customerEmail: row.customer_email,
+            customerPhone: row.customer_phone, cameraId: row.camera_id, cameraName: row.camera_name,
+            startDate: row.start_date, endDate: row.end_date, totalDays: row.total_days,
+            dailyRate: row.daily_rate, totalAmount: row.total_amount, status: row.status,
+            createdAt: row.created_at, adminNotes: row.admin_notes,
+            depositMethod: row.deposit_method, branchId: row.branch_id,
+          })
           bookings++
         } catch (e: any) { errors.push(`booking ${row.id}: ${e.message}`) }
       }

@@ -42,6 +42,7 @@ const DEFAULT_CONFIG_KEYS = [
 export function FirebaseSyncSettings() {
   const [config, setConfig] = useState<SyncConfig | null>(null)
   const [configJson, setConfigJson] = useState("")
+  const [sourceUrl, setSourceUrl] = useState("")
   const [intervalHours, setIntervalHours] = useState("24")
   const [autoSync, setAutoSync] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -97,6 +98,7 @@ export function FirebaseSyncSettings() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           firebaseConfig,
+          sourceUrl: sourceUrl.trim() || undefined,
           syncIntervalHours: parseInt(intervalHours),
           autoSyncEnabled: parseInt(intervalHours) > 0,
         }),
@@ -142,7 +144,7 @@ export function FirebaseSyncSettings() {
       const res = await fetch("/api/firebase-sync", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ firebaseConfig }),
+        body: JSON.stringify({ firebaseConfig, sourceUrl: sourceUrl.trim() || undefined }),
       })
       const data = await res.json()
       setResult(data)
@@ -188,6 +190,18 @@ export function FirebaseSyncSettings() {
             )}
             <p className="text-xs text-muted-foreground">
               Lấy từ Firebase Console → Project Settings → Your apps → SDK setup
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Source Database URL (nếu khác databaseURL trong config)</Label>
+            <Input
+              placeholder="https://bookingcamera-default-rtdb.asia-southeast1.firebasedatabase.app/"
+              value={sourceUrl}
+              onChange={e => setSourceUrl(e.target.value)}
+            />
+            <p className="text-xs text-muted-foreground">
+              Điền nếu dữ liệu nằm ở database khác (ví dụ Firebase cũ). Để trống nếu dùng databaseURL trong config.
             </p>
           </div>
 
