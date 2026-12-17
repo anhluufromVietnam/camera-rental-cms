@@ -1,38 +1,22 @@
 "use client";
 
 import { useRef, useEffect, useMemo, useState } from "react";
-import { ref, onValue, update, push, serverTimestamp } from "firebase/database";
-import { db } from "@/firebase.config";
+import { useCollection, apiUpdate } from "@/hooks/useApi";
 import { belongsToBranch, useBranch } from "@/components/branch-context";
 
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
+  Dialog, DialogContent, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  ChevronLeft,
-  ChevronRight,
-  Calendar as CalendarIcon,
-  Clock,
-  Camera,
-  User,
-  Phone,
-  CheckCircle2,
-  Smartphone,
-  Monitor,
+  ChevronLeft, ChevronRight, Calendar as CalendarIcon,
+  Clock, Camera, User, CheckCircle2, Smartphone, Monitor,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { format, parseISO, isSameDay, differenceInDays } from "date-fns";
 import { vi } from "date-fns/locale";
-
-/* =========================
-   TYPES & CONSTANTS
-========================= */
 
 type BookingStatus = "pending" | "confirmed" | "active" | "completed" | "overtime" | "cancelled";
 
@@ -40,7 +24,7 @@ interface Booking {
   id: string;
   customerName: string;
   customerPhone?: string;
-    customerEmail?: string; // Thêm dòng này
+  customerEmail?: string;
   cameraName: string;
   startDate: string;
   endDate: string;
@@ -69,10 +53,6 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; text: string
 
 const WEEKDAYS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
 const HOURS = Array.from({ length: 18 }, (_, i) => i + 6);
-
-/* =========================
-   HELPERS
-========================= */
 
 const normalizeToDate = (d: string | Date) => {
   const x = typeof d === "string" ? parseISO(d) : new Date(d);
@@ -115,18 +95,11 @@ const packLanes = (events: WeekSpanEvent[]) => {
   return lanes;
 };
 
-/* =========================
-   COMPONENTS: BOOKING SPAN (MONTH VIEW)
-========================= */
-
 const BookingSpan = ({ ev, lane, onClick }: any) => {
   const statusInfo = STATUS_CONFIG[ev.booking.status] || STATUS_CONFIG.pending;
   return (
     <div
-      className={cn(
-        "absolute h-5 rounded-full px-2 text-[9px] text-white flex items-center shadow-sm cursor-pointer select-none z-10 font-bold border border-white/10 hover:brightness-110 transition-all",
-        statusInfo.color
-      )}
+      className={cn("absolute h-5 rounded-full px-2 text-[9px] text-white flex items-center shadow-sm cursor-pointer select-none z-10 font-bold border border-white/10 hover:brightness-110 transition-all", statusInfo.color)}
       style={{
         top: lane * 22,
         left: `${(ev.startCol / 7) * 100}%`,
@@ -139,29 +112,20 @@ const BookingSpan = ({ ev, lane, onClick }: any) => {
   );
 };
 
-/* =========================
-   MAIN VIEW
-========================= */
-
 export function CalendarView() {
   const [currentDate, setCurrentDate] = useState(new Date());
   const [viewMode, setViewMode] = useState<"month" | "day">("day");
-  const [bookings, setBookings] = useState<Booking[]>([]);
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
   const hourRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const { selectedBranchId, mainBranchId } = useBranch();
 
-  useEffect(() => {
-    return onValue(ref(db, "bookings"), snap => {
-      if (!snap.exists()) return setBookings([]);
-      const list = Object.entries(snap.val())
-        .map(([id, v]: any) => ({ id, ...v }))
-        .filter((booking) => belongsToBranch(booking, selectedBranchId, mainBranchId));
-      setBookings(list);
-    });
-  }, [selectedBranchId, mainBranchId]);
+  const { data: allBookings, refetch } = useCollection<Booking>("/api/bookings");
 
-  // Auto-scroll đến giờ hiện tại
+  const bookings = useMemo(
+    () => allBookings.filter(b => belongsToBranch(b, selectedBranchId, mainBranchId)),
+    [allBookings, selectedBranchId, mainBranchId]
+  );
+
   useEffect(() => {
     if (viewMode === "day" && isSameDay(currentDate, new Date())) {
       const h = new Date().getHours();
@@ -173,18 +137,18 @@ export function CalendarView() {
   }, [viewMode, currentDate]);
 
   const handleUpdateStatus = async (id: string, newStatus: BookingStatus) => {
-    await update(ref(db, `bookings/${id}`), { status: newStatus });
-    await push(ref(db, `bookings/${id}/statusChangeLogs`), { status: newStatus, timestamp: serverTimestamp() });
+    await apiUpdate(`/api/bookings/${id}`, { status: newStatus });
     setSelectedBooking(prev => prev ? { ...prev, status: newStatus } : null);
+    refetch();
   };
 
   const weeks = useMemo(() => {
     const y = currentDate.getFullYear(), m = currentDate.getMonth();
     const start = new Date(y, m, 1);
     start.setDate(start.getDate() - start.getDay());
-    const days = Array.from({ length: 42 }, (_, i) => ({ 
-      date: addDays(start, i), 
-      isCurrentMonth: addDays(start, i).getMonth() === m 
+    const days = Array.from({ length: 42 }, (_, i) => ({
+      date: addDays(start, i),
+      isCurrentMonth: addDays(start, i).getMonth() === m
     }));
     const w = [];
     for (let i = 0; i < 42; i += 7) w.push(days.slice(i, i + 7));
@@ -197,7 +161,7 @@ export function CalendarView() {
     return bookings.flatMap(b => {
       const s = normalizeToDate(b.startDate), e = normalizeToDate(b.endDate);
       if (s > dE || e < dS) return [];
-      const evs = [];
+      const evs: any[] = [];
       if (isSameDay(s, day)) evs.push({ booking: b, type: 'giao', color: STATUS_CONFIG[b.status].color, time: b.startTime || "09:00" });
       if (isSameDay(e, day)) evs.push({ booking: b, type: 'nhan', color: STATUS_CONFIG[b.status].color, time: b.endTime || "18:00" });
       return evs;
@@ -206,8 +170,6 @@ export function CalendarView() {
 
   return (
     <div className="min-h-screen bg-[#F8F9FD] md:p-8 p-4 font-sans pb-24 md:pb-8">
-      
-      {/* HEADER: Native Style */}
       <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-start md:items-center gap-6 mb-8">
         <div>
           <h1 className="text-3xl md:text-4xl font-black text-[#E91E63] tracking-tight">
@@ -215,22 +177,15 @@ export function CalendarView() {
           </h1>
           <div className="flex items-center gap-2 mt-2">
             <Badge className="bg-white text-black shadow-sm border-none rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-wider">
-               {viewMode === 'day' ? <Smartphone size={12} className="inline mr-1"/> : <Monitor size={12} className="inline mr-1"/>}
-               Giao diện {viewMode === 'day' ? 'Ngày' : 'Tháng'}
+              {viewMode === 'day' ? <Smartphone size={12} className="inline mr-1"/> : <Monitor size={12} className="inline mr-1"/>}
+              Giao diện {viewMode === 'day' ? 'Ngày' : 'Tháng'}
             </Badge>
           </div>
         </div>
 
-        {/* Navigation Tabs */}
         <div className="flex items-center bg-white/80 backdrop-blur-md p-1.5 rounded-[24px] shadow-sm border border-gray-100 w-full md:w-auto">
-          <button 
-            onClick={() => setViewMode("month")}
-            className={cn("flex-1 md:px-6 py-2.5 rounded-[20px] text-xs font-black transition-all", viewMode === "month" ? "bg-[#E91E63] text-white shadow-lg" : "text-gray-400 hover:text-gray-600")}
-          >Tháng</button>
-          <button 
-            onClick={() => setViewMode("day")}
-            className={cn("flex-1 md:px-6 py-2.5 rounded-[20px] text-xs font-black transition-all", viewMode === "day" ? "bg-[#E91E63] text-white shadow-lg" : "text-gray-400 hover:text-gray-600")}
-          >Ngày</button>
+          <button onClick={() => setViewMode("month")} className={cn("flex-1 md:px-6 py-2.5 rounded-[20px] text-xs font-black transition-all", viewMode === "month" ? "bg-[#E91E63] text-white shadow-lg" : "text-gray-400 hover:text-gray-600")}>Tháng</button>
+          <button onClick={() => setViewMode("day")} className={cn("flex-1 md:px-6 py-2.5 rounded-[20px] text-xs font-black transition-all", viewMode === "day" ? "bg-[#E91E63] text-white shadow-lg" : "text-gray-400 hover:text-gray-600")}>Ngày</button>
           <div className="w-px h-4 bg-gray-200 mx-2 hidden md:block" />
           <div className="flex gap-1 ml-auto">
             <Button variant="ghost" size="icon" className="rounded-full" onClick={() => setCurrentDate(addDays(currentDate, viewMode === 'month' ? -30 : -1))}><ChevronLeft size={20}/></Button>
@@ -240,12 +195,9 @@ export function CalendarView() {
         </div>
       </div>
 
-      {/* CONTENT AREA */}
       <div className="max-w-7xl mx-auto">
-        
         {viewMode === "month" ? (
-          /* MONTH VIEW (LANE VIEW) */
-          <Card className="overflow-hidden border-none shadow-2xl rounded-[40px] bg-white/90 backdrop-blur-xl animate-in fade-in zoom-in-95 duration-500">
+          <Card className="overflow-hidden border-none shadow-2xl rounded-[40px] bg-white/90 backdrop-blur-xl">
             <div className="grid grid-cols-7 bg-muted/20">
               {WEEKDAYS.map(d => (
                 <div key={d} className="py-5 text-center text-[10px] font-black text-muted-foreground uppercase tracking-widest">{d}</div>
@@ -259,15 +211,8 @@ export function CalendarView() {
                   <div key={wi} className="relative min-h-[120px]">
                     <div className="grid grid-cols-7 absolute inset-0">
                       {week.map((d, i) => (
-                        <div key={i} onClick={() => { setCurrentDate(d.date); setViewMode("day"); }} className={cn(
-                          "border-r border-gray-50 p-2 transition-colors hover:bg-gray-50/50 cursor-pointer", 
-                          !d.isCurrentMonth && "opacity-20", 
-                          isSameDay(d.date, new Date()) && "bg-pink-50/30"
-                        )}>
-                          <span className={cn(
-                            "text-[11px] font-bold w-7 h-7 flex items-center justify-center rounded-full transition-all", 
-                            isSameDay(d.date, new Date()) ? "bg-[#E91E63] text-white shadow-lg" : "text-gray-400"
-                          )}>{d.date.getDate()}</span>
+                        <div key={i} onClick={() => { setCurrentDate(d.date); setViewMode("day"); }} className={cn("border-r border-gray-50 p-2 transition-colors hover:bg-gray-50/50 cursor-pointer", !d.isCurrentMonth && "opacity-20", isSameDay(d.date, new Date()) && "bg-pink-50/30")}>
+                          <span className={cn("text-[11px] font-bold w-7 h-7 flex items-center justify-center rounded-full", isSameDay(d.date, new Date()) ? "bg-[#E91E63] text-white shadow-lg" : "text-gray-400")}>{d.date.getDate()}</span>
                         </div>
                       ))}
                     </div>
@@ -284,175 +229,153 @@ export function CalendarView() {
             </div>
           </Card>
         ) : (
-          /* DAY VIEW (TIMELINE) */
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
             <Card className="lg:col-span-8 border-none shadow-2xl rounded-[40px] bg-white/90 backdrop-blur-xl overflow-hidden flex flex-col h-[650px]">
               <div className="p-6 border-b flex justify-between items-center bg-white/50">
-                  <h3 className="font-black text-xs uppercase tracking-widest flex items-center gap-2"><Clock size={18} className="text-[#E91E63]"/> Trục thời gian Live</h3>
-                  <Badge variant="outline" className="rounded-full text-[10px] border-green-500 text-green-500 font-bold">Live</Badge>
+                <h3 className="font-black text-xs uppercase tracking-widest flex items-center gap-2"><Clock size={18} className="text-[#E91E63]"/> Trục thời gian Live</h3>
+                <Badge variant="outline" className="rounded-full text-[10px] border-green-500 text-green-500 font-bold">Live</Badge>
               </div>
-              <div className="flex-1 overflow-y-auto p-4 md:p-8 no-scrollbar">
-                  {HOURS.map(h => {
-                      const isCurrent = new Date().getHours() === h && isSameDay(currentDate, new Date());
-                      const dayEvents = getEventsForDay(currentDate).filter(e => parseInt(e.time?.split(":")[0] || "0") === h);
-                      return (
-                          <div key={h} ref={el => { hourRefs.current[h] = el }} className={cn("flex gap-6 min-h-[80px] rounded-3xl p-2 transition-all", isCurrent && "bg-pink-50/50")}>
-                              <div className="flex flex-col items-center w-12 pt-1">
-                                  <span className={cn("text-xs font-black", isCurrent ? "text-[#E91E63]" : "text-gray-300")}>{h}:00</span>
-                                  {isCurrent && <div className="w-1.5 h-1.5 bg-[#E91E63] rounded-full mt-1 animate-pulse" />}
-                              </div>
-                              <div className="flex-1 border-t border-gray-100 pt-3 flex flex-wrap gap-3">
-                                  {dayEvents.map((ev: any, idx) => (
-                                      <div key={idx} onClick={() => setSelectedBooking(ev.booking)} className={cn("px-5 py-3 rounded-[24px] text-white text-[10px] font-black shadow-lg cursor-pointer hover:scale-105 active:scale-95 transition-all flex items-center gap-2", ev.color)}>
-                                          <Camera size={14}/> {ev.booking.cameraName} - {ev.booking.customerName}
-                                      </div>
-                                  ))}
-                              </div>
+              <div className="flex-1 overflow-y-auto p-4 md:p-8">
+                {HOURS.map(h => {
+                  const isCurrent = new Date().getHours() === h && isSameDay(currentDate, new Date());
+                  const dayEvents = getEventsForDay(currentDate).filter(e => parseInt(e.time?.split(":")[0] || "0") === h);
+                  return (
+                    <div key={h} ref={el => { hourRefs.current[h] = el }} className={cn("flex gap-6 min-h-[80px] rounded-3xl p-2 transition-all", isCurrent && "bg-pink-50/50")}>
+                      <div className="flex flex-col items-center w-12 pt-1">
+                        <span className={cn("text-xs font-black", isCurrent ? "text-[#E91E63]" : "text-gray-300")}>{h}:00</span>
+                        {isCurrent && <div className="w-1.5 h-1.5 bg-[#E91E63] rounded-full mt-1 animate-pulse" />}
+                      </div>
+                      <div className="flex-1 border-t border-gray-100 pt-3 flex flex-wrap gap-3">
+                        {dayEvents.map((ev: any, idx) => (
+                          <div key={idx} onClick={() => setSelectedBooking(ev.booking)} className={cn("px-5 py-3 rounded-[24px] text-white text-[10px] font-black shadow-lg cursor-pointer hover:scale-105 active:scale-95 transition-all flex items-center gap-2", ev.color)}>
+                            <Camera size={14}/> {ev.booking.cameraName} - {ev.booking.customerName}
                           </div>
-                      );
-                  })}
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </Card>
 
             <div className="lg:col-span-4 space-y-6">
-               <h3 className="font-black text-xs uppercase tracking-[0.2em] text-gray-400 px-4">Sự kiện trong ngày</h3>
-               <div className="space-y-4">
-                 {getEventsForDay(currentDate).length === 0 ? (
-                    <div className="bg-white rounded-[35px] p-12 text-center border-2 border-dashed border-gray-100 opacity-50">
-                      <p className="font-bold text-xs">Trống lịch trình</p>
-                    </div>
-                 ) : (
-                    getEventsForDay(currentDate).map((ev: any, i) => (
-                      <div key={i} onClick={() => setSelectedBooking(ev.booking)} className="bg-white p-5 rounded-[30px] shadow-lg border-l-[8px] hover:shadow-2xl transition-all cursor-pointer group" style={{ borderLeftColor: STATUS_CONFIG[ev.booking.status].color.split('[')[1].split(']')[0] }}>
-                         <div className="flex justify-between items-center mb-3">
-                           <Badge className={cn("text-[8px] font-black uppercase rounded-full px-3", ev.color)}>{ev.type}</Badge>
-                           <span className="text-[10px] font-bold text-gray-400">{ev.time}</span>
-                         </div>
-                         <h4 className="font-black text-[15px]">{ev.booking.customerName}</h4>
-                         <p className="text-[11px] font-bold text-muted-foreground flex items-center gap-2 mt-1"><Camera size={12} className="text-blue-500"/> {ev.booking.cameraName}</p>
-                         <div className="mt-3 pt-3 border-t border-gray-50 flex justify-between items-center">
-                            <span className="text-[9px] font-black text-gray-300 uppercase">Máy:</span>
-                            <span className={cn("text-[10px] font-black", STATUS_CONFIG[ev.booking.status].text)}>
-                              {STATUS_CONFIG[ev.booking.status].deviceStatus}
-                            </span>
-                         </div>
+              <h3 className="font-black text-xs uppercase tracking-[0.2em] text-gray-400 px-4">Sự kiện trong ngày</h3>
+              <div className="space-y-4">
+                {getEventsForDay(currentDate).length === 0 ? (
+                  <div className="bg-white rounded-[35px] p-12 text-center border-2 border-dashed border-gray-100 opacity-50">
+                    <p className="font-bold text-xs">Trống lịch trình</p>
+                  </div>
+                ) : (
+                  getEventsForDay(currentDate).map((ev: any, i) => (
+                    <div key={i} onClick={() => setSelectedBooking(ev.booking)} className="bg-white p-5 rounded-[30px] shadow-lg border-l-[8px] hover:shadow-2xl transition-all cursor-pointer" style={{ borderLeftColor: STATUS_CONFIG[ev.booking.status].color.split('[')[1].split(']')[0] }}>
+                      <div className="flex justify-between items-center mb-3">
+                        <Badge className={cn("text-[8px] font-black uppercase rounded-full px-3", ev.color)}>{ev.type}</Badge>
+                        <span className="text-[10px] font-bold text-gray-400">{ev.time}</span>
                       </div>
-                    ))
-                 )}
-               </div>
+                      <h4 className="font-black text-[15px]">{ev.booking.customerName}</h4>
+                      <p className="text-[11px] font-bold text-muted-foreground flex items-center gap-2 mt-1"><Camera size={12} className="text-blue-500"/> {ev.booking.cameraName}</p>
+                      <div className="mt-3 pt-3 border-t border-gray-50 flex justify-between items-center">
+                        <span className="text-[9px] font-black text-gray-300 uppercase">Máy:</span>
+                        <span className={cn("text-[10px] font-black", STATUS_CONFIG[ev.booking.status].text)}>{STATUS_CONFIG[ev.booking.status].deviceStatus}</span>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           </div>
         )}
       </div>
 
-          {/* MODAL CHI TIẾT: Mobile Native Style */}
-          <Dialog open={!!selectedBooking} onOpenChange={() => setSelectedBooking(null)}>
-            <DialogContent className="sm:max-w-[450px] rounded-[40px] border-none p-0 overflow-hidden shadow-2xl">
-              {selectedBooking && (
-                <div className="flex flex-col bg-white">
-                  <div className={cn("h-32 p-8 text-white flex flex-col justify-end", STATUS_CONFIG[selectedBooking.status].color)}>
-                    <p className="text-[10px] font-black uppercase tracking-widest opacity-80">Chi tiết đơn thuê</p>
-                    <h2 className="text-2xl font-black truncate">{selectedBooking.cameraName}</h2>
+      <Dialog open={!!selectedBooking} onOpenChange={() => setSelectedBooking(null)}>
+        <DialogContent className="sm:max-w-[450px] rounded-[40px] border-none p-0 overflow-hidden shadow-2xl">
+          {selectedBooking && (
+            <div className="flex flex-col bg-white">
+              <div className={cn("h-32 p-8 text-white flex flex-col justify-end", STATUS_CONFIG[selectedBooking.status].color)}>
+                <p className="text-[10px] font-black uppercase tracking-widest opacity-80">Chi tiết đơn thuê</p>
+                <h2 className="text-2xl font-black truncate">{selectedBooking.cameraName}</h2>
+              </div>
+
+              <div className="p-8 space-y-6 max-h-[70vh] overflow-y-auto">
+                <div className="flex items-center justify-between bg-gray-50 p-4 rounded-[24px]">
+                  <div>
+                    <p className="text-[9px] font-black text-gray-400 uppercase tracking-tighter">Trạng thái thiết bị</p>
+                    <p className={cn("text-sm font-black mt-1", STATUS_CONFIG[selectedBooking.status].text)}>{STATUS_CONFIG[selectedBooking.status].deviceStatus}</p>
                   </div>
-                  
-                  <div className="p-8 space-y-6 max-h-[70vh] overflow-y-auto no-scrollbar">
-                    {/* Trạng thái máy */}
-                    <div className="flex items-center justify-between bg-gray-50 p-4 rounded-[24px]">
-                      <div>
-                        <p className="text-[9px] font-black text-gray-400 uppercase tracking-tighter">Trạng thái thiết bị</p>
-                        <p className={cn("text-sm font-black mt-1", STATUS_CONFIG[selectedBooking.status].text)}>
-                          {STATUS_CONFIG[selectedBooking.status].deviceStatus}
-                        </p>
-                      </div>
-                      <div className={cn("w-10 h-10 rounded-full flex items-center justify-center bg-white shadow-sm", STATUS_CONFIG[selectedBooking.status].text)}>
-                        <Camera size={20}/>
-                      </div>
-                    </div>
-
-                    {/* Quick Status Update */}
-                    <div className="space-y-3">
-                      <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest px-1">Cập nhật nhanh đơn hàng</p>
-                      <div className="grid grid-cols-2 gap-2">
-                        {(Object.keys(STATUS_CONFIG) as BookingStatus[]).map(key => (
-                          <button
-                            key={key}
-                            onClick={() => handleUpdateStatus(selectedBooking.id, key)}
-                            className={cn(
-                              "py-3 rounded-[20px] text-[10px] font-black transition-all border-2 flex flex-col items-center gap-1",
-                              selectedBooking.status === key
-                                ? `${STATUS_CONFIG[key].color} text-white border-transparent shadow-lg scale-105`
-                                : "bg-white text-gray-400 border-gray-100 hover:border-pink-200"
-                            )}
-                          >
-                            {selectedBooking.status === key && <CheckCircle2 size={12}/>}
-                            {STATUS_CONFIG[key].label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Customer Info */}
-                    <div className="bg-gray-50 p-5 rounded-[30px] space-y-4">
-                      <div className="flex items-center gap-4">
-                        <div className="w-10 h-10 rounded-2xl bg-white text-[#E91E63] flex items-center justify-center shadow-sm"><User size={20}/></div>
-                        <div>
-                          <p className="text-[13px] font-black">{selectedBooking.customerName}</p>
-                          <p className="text-[11px] font-bold text-gray-400">{selectedBooking.customerPhone || "Chưa có SĐT"}</p>
-                                   {/* CHÈN ĐOẠN HIỂN THỊ EMAIL DƯỚI ĐÂY */}
-                                       <p className="text-[13px] font-medium text-gray-500 mt-1 flex items-center gap-1">
-                                         <svg xmlns="http://www.w3.org/2000/svg" width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3 h-3 text-gray-400"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
-                                         {selectedBooking.customerEmail || "Chưa có email/insta"}
-                                       </p>
-                        </div>
-                      </div>
-                      
-                      <div className="flex items-center gap-4">
-                        <div className="w-10 h-10 rounded-2xl bg-white text-orange-500 flex items-center justify-center shadow-sm"><CalendarIcon size={20}/></div>
-                        <div className="flex-1 space-y-1">
-                          <div className="flex items-center gap-2">
-                            <p className="text-sm font-semibold">
-                              {format(normalizeToDate(selectedBooking.startDate), "dd/MM")} - {format(normalizeToDate(selectedBooking.endDate), "dd/MM/yyyy")}
-                            </p>
-                            <span className="text-[10px] px-1.5 py-0.5 bg-secondary text-secondary-foreground rounded-full font-medium">
-                              {differenceInDays(normalizeToDate(selectedBooking.endDate), normalizeToDate(selectedBooking.startDate)) + 1} ngày
-                            </span>
-                          </div>
-                          <p className="text-xs text-muted-foreground flex items-center gap-3">
-                            <span>Nhận: <span className="font-medium text-foreground">{selectedBooking.startTime || "--:--"}</span></span>
-                            <span className="text-gray-300">|</span>
-                            <span>Trả: <span className="font-medium text-foreground">{selectedBooking.endTime || "--:--"}</span></span>
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* HIỂN THỊ GHI CHÚ (biến notes từ booking) */}
-                      {selectedBooking.notes && (
-                        <div className="flex items-start gap-4 pt-3 border-t border-gray-200/50">
-                          <div className="w-10 h-10 rounded-2xl bg-white text-blue-500 flex items-center justify-center shadow-sm shrink-0">
-                            <Smartphone size={20}/>
-                          </div>
-                          <div className="flex-1">
-                            <p className="text-[9px] font-black text-gray-400 uppercase tracking-tighter">Ghi chú từ khách hàng</p>
-                            <p className="text-[12px] font-medium text-gray-600 mt-1 leading-relaxed italic">
-                              "{selectedBooking.notes}"
-                            </p>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex justify-between items-end pt-4 border-t border-gray-100">
-                      <div className="space-y-1">
-                        <p className="text-[9px] font-black text-gray-400 uppercase">Tổng thanh toán</p>
-                        <p className="text-2xl font-black text-[#E91E63]">{(selectedBooking.totalAmount || 0).toLocaleString()}đ</p>
-                      </div>
-                      <Button onClick={() => setSelectedBooking(null)} className="rounded-full px-8 py-6 font-black bg-black text-white hover:bg-gray-800 transition-all">ĐÓNG</Button>
-                    </div>
+                  <div className={cn("w-10 h-10 rounded-full flex items-center justify-center bg-white shadow-sm", STATUS_CONFIG[selectedBooking.status].text)}>
+                    <Camera size={20}/>
                   </div>
                 </div>
-              )}
-            </DialogContent>
-          </Dialog>
+
+                <div className="space-y-3">
+                  <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest px-1">Cập nhật nhanh</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(Object.keys(STATUS_CONFIG) as BookingStatus[]).map(key => (
+                      <button key={key} onClick={() => handleUpdateStatus(selectedBooking.id, key)}
+                        className={cn("py-3 rounded-[20px] text-[10px] font-black transition-all border-2 flex flex-col items-center gap-1",
+                          selectedBooking.status === key
+                            ? `${STATUS_CONFIG[key].color} text-white border-transparent shadow-lg scale-105`
+                            : "bg-white text-gray-400 border-gray-100 hover:border-pink-200"
+                        )}>
+                        {selectedBooking.status === key && <CheckCircle2 size={12}/>}
+                        {STATUS_CONFIG[key].label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="bg-gray-50 p-5 rounded-[30px] space-y-4">
+                  <div className="flex items-center gap-4">
+                    <div className="w-10 h-10 rounded-2xl bg-white text-[#E91E63] flex items-center justify-center shadow-sm"><User size={20}/></div>
+                    <div>
+                      <p className="text-[13px] font-black">{selectedBooking.customerName}</p>
+                      <p className="text-[11px] font-bold text-gray-400">{selectedBooking.customerPhone || "Chưa có SĐT"}</p>
+                      <p className="text-[13px] font-medium text-gray-500 mt-1">{selectedBooking.customerEmail || "Chưa có email"}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-4">
+                    <div className="w-10 h-10 rounded-2xl bg-white text-orange-500 flex items-center justify-center shadow-sm"><CalendarIcon size={20}/></div>
+                    <div className="flex-1 space-y-1">
+                      <div className="flex items-center gap-2">
+                        <p className="text-sm font-semibold">
+                          {format(normalizeToDate(selectedBooking.startDate), "dd/MM")} - {format(normalizeToDate(selectedBooking.endDate), "dd/MM/yyyy")}
+                        </p>
+                        <span className="text-[10px] px-1.5 py-0.5 bg-secondary text-secondary-foreground rounded-full font-medium">
+                          {differenceInDays(normalizeToDate(selectedBooking.endDate), normalizeToDate(selectedBooking.startDate)) + 1} ngày
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted-foreground flex items-center gap-3">
+                        <span>Nhận: <span className="font-medium text-foreground">{selectedBooking.startTime || "--:--"}</span></span>
+                        <span className="text-gray-300">|</span>
+                        <span>Trả: <span className="font-medium text-foreground">{selectedBooking.endTime || "--:--"}</span></span>
+                      </p>
+                    </div>
+                  </div>
+
+                  {selectedBooking.notes && (
+                    <div className="flex items-start gap-4 pt-3 border-t border-gray-200/50">
+                      <div className="w-10 h-10 rounded-2xl bg-white text-blue-500 flex items-center justify-center shadow-sm shrink-0"><Smartphone size={20}/></div>
+                      <div className="flex-1">
+                        <p className="text-[9px] font-black text-gray-400 uppercase tracking-tighter">Ghi chú</p>
+                        <p className="text-[12px] font-medium text-gray-600 mt-1 leading-relaxed italic">"{selectedBooking.notes}"</p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex justify-between items-end pt-4 border-t border-gray-100">
+                  <div className="space-y-1">
+                    <p className="text-[9px] font-black text-gray-400 uppercase">Tổng thanh toán</p>
+                    <p className="text-2xl font-black text-[#E91E63]">{(selectedBooking.totalAmount || 0).toLocaleString()}đ</p>
+                  </div>
+                  <Button onClick={() => setSelectedBooking(null)} className="rounded-full px-8 py-6 font-black bg-black text-white hover:bg-gray-800">ĐÓNG</Button>
+                </div>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
