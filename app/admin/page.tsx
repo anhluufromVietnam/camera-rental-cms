@@ -11,7 +11,8 @@ import { SettingsImage } from "@/components/settings-image"
 import { BranchManagementDropdown } from "@/components/branch-management-dropdown"
 import { BranchProvider } from "@/components/branch-context"
 import { GalleryManagement } from "@/components/gallery-management"
-import { Camera, Calendar, Package, Settings, LogOut, ImageIcon } from "lucide-react"
+import { FirebaseSyncSettings } from "@/components/firebase-sync-settings"
+import { Camera, Calendar, Package, Settings, LogOut, ImageIcon, Database } from "lucide-react"
 import { useGlobalErrorLogger } from "@/hooks/useGlobalErrorLogger";
 
 export default function AdminDashboard() {
@@ -108,7 +109,7 @@ export default function AdminDashboard() {
         <div className="glass-card rounded-3xl p-6">
           <Tabs defaultValue="cameras" className="space-y-6">
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-              <TabsList className="grid w-full grid-cols-5 glass p-2 h-auto gap-2 flex-1">
+              <TabsList className="grid w-full grid-cols-6 glass p-2 h-auto gap-2 flex-1">
                 <TabsTrigger
                   value="cameras"
                   className="flex items-center gap-2 data-[state=active]:glass-strong data-[state=active]:shadow-lg rounded-xl py-3 transition-all"
@@ -144,6 +145,13 @@ export default function AdminDashboard() {
                   <Settings className="h-4 w-4" />
                   <span className="hidden sm:inline">Cài đặt</span>
                 </TabsTrigger>
+                <TabsTrigger
+                  value="sync"
+                  className="flex items-center gap-2 data-[state=active]:glass-strong data-[state=active]:shadow-lg rounded-xl py-3 transition-all"
+                >
+                  <Database className="h-4 w-4" />
+                  <span className="hidden sm:inline">Đồng bộ</span>
+                </TabsTrigger>
               </TabsList>
               <div className="shrink-0 flex justify-end">
                 <BranchManagementDropdown />
@@ -168,6 +176,10 @@ export default function AdminDashboard() {
 
             <TabsContent value="settings">
               <SettingsImage />
+            </TabsContent>
+
+            <TabsContent value="sync">
+              <FirebaseSyncSettings />
             </TabsContent>
           </Tabs>
         </div>
