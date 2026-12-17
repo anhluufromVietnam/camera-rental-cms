@@ -66,14 +66,24 @@ export function FirebaseSyncSettings() {
 
   const validateJson = (text: string) => {
     if (!text.trim()) { setJsonError(""); return true }
+    // Thử parse JSON chuẩn trước
     try {
       JSON.parse(text)
       setJsonError("")
       return true
-    } catch {
-      setJsonError("JSON không hợp lệ")
-      return false
-    }
+    } catch {}
+    // Thử convert JS object sang JSON (key không có quotes)
+    try {
+      // eslint-disable-next-line no-new-func
+      const obj = new Function("return (" + text + ")")()
+      if (typeof obj === "object" && obj !== null) {
+        setConfigJson(JSON.stringify(obj, null, 2))
+        setJsonError("")
+        return true
+      }
+    } catch {}
+    setJsonError("JSON không hợp lệ")
+    return false
   }
 
   const handleSave = async () => {
