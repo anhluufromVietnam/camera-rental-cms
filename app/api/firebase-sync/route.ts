@@ -59,7 +59,25 @@ export async function PUT(req: Request) {
     const { ref, get } = await import("firebase/database")
     const db = await getFirebaseDb(configForSource, "sync-import-" + Date.now())
 
-    let cameras = 0, bookings = 0, errors: string[] = []
+    let cameras = 0, bookings = 0, branches = 0, errors: string[] = []
+
+    // Import branches
+    try {
+      const snap = await get(ref(db, "branches"))
+      if (snap.exists()) {
+        const data = snap.val() as Record<string, any>
+        for (const [id, v] of Object.entries(data)) {
+          try {
+            await pool.query(
+              `INSERT INTO settings (key, value) VALUES ($1, $2)
+               ON CONFLICT (key) DO UPDATE SET value=$2, updated_at=NOW()`,
+              [`branch:${id}`, JSON.stringify({ id, ...v })]
+            )
+            branches++
+          } catch (e: any) { errors.push(`branch ${id}: ${e.message}`) }
+        }
+      }
+    } catch (e: any) { errors.push(`đọc branches: ${e.message}`) }
 
     // Import cameras
     try {
@@ -109,7 +127,7 @@ export async function PUT(req: Request) {
 
     await pool.query("UPDATE firebase_sync_config SET last_sync_at=NOW() WHERE id=1")
 
-    return NextResponse.json({ ok: true, cameras, bookings, errors })
+    return NextResponse.json({ ok: true, cameras, bookings, branches, errors })
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 })
   }

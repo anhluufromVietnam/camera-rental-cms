@@ -196,7 +196,7 @@ export function FirebaseSyncSettings() {
           <div className="space-y-2">
             <Label>Source Database URL (nếu khác databaseURL trong config)</Label>
             <Input
-              placeholder="https://bookingcamera-default-rtdb.asia-southeast1.firebasedatabase.app/"
+              placeholder="https://nchupchoet-default-rtdb.firebaseio.com/"
               value={sourceUrl}
               onChange={e => setSourceUrl(e.target.value)}
             />
