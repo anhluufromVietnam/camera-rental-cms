@@ -133,7 +133,7 @@ export async function PUT(req: Request) {
   }
 }
 
-// PATCH — export từ Postgres lên Firebase
+// PATCH — export từ Postgres lên Firebase (chỉ upload những record lệch)
 export async function PATCH(req: Request) {
   try {
     const body = await req.json()
@@ -149,17 +149,30 @@ export async function PATCH(req: Request) {
     const { ref, set } = await import("firebase/database")
     const db = await getFirebaseDb(firebaseConfig, "sync-export-" + Date.now())
 
-    let cameras = 0, bookings = 0, errors: string[] = []
+    let cameras = 0, bookings = 0, skipped = 0, errors: string[] = []
+
+    // Lấy thời điểm sync lần trước
+    const { rows: cfgRows } = await pool.query("SELECT last_sync_at FROM firebase_sync_config WHERE id=1")
+    const lastSync: Date | null = cfgRows[0]?.last_sync_at ?? null
+
+    // Hàm kiểm tra: upload nếu chưa sync lần nào, hoặc record mới hơn last_sync_at
+    const shouldUpload = (updatedAt: any) => {
+      if (!lastSync) return true
+      if (!updatedAt) return false
+      return new Date(updatedAt) > lastSync
+    }
 
     try {
       const { rows } = await pool.query("SELECT * FROM cameras")
       for (const row of rows) {
+        if (!shouldUpload(row.updated_at)) { skipped++; continue }
         try {
           await set(ref(db, `cameras/${row.id}`), {
             ...(row.data ?? {}),
             id: row.id, name: row.name, brand: row.brand, model: row.model,
             dailyRate: row.daily_rate, status: row.status, branchId: row.branch_id,
             description: row.description, imageUrl: row.image_url,
+            updatedAt: row.updated_at,
           })
           cameras++
         } catch (e: any) { errors.push(`camera ${row.id}: ${e.message}`) }
@@ -169,6 +182,7 @@ export async function PATCH(req: Request) {
     try {
       const { rows } = await pool.query("SELECT * FROM bookings")
       for (const row of rows) {
+        if (!shouldUpload(row.updated_at)) { skipped++; continue }
         try {
           await set(ref(db, `bookings/${row.id}`), {
             id: row.id, customerName: row.customer_name, customerEmail: row.customer_email,
@@ -177,13 +191,17 @@ export async function PATCH(req: Request) {
             dailyRate: row.daily_rate, totalAmount: row.total_amount, status: row.status,
             createdAt: row.created_at, adminNotes: row.admin_notes,
             depositMethod: row.deposit_method, branchId: row.branch_id,
+            updatedAt: row.updated_at,
           })
           bookings++
         } catch (e: any) { errors.push(`booking ${row.id}: ${e.message}`) }
       }
     } catch (e: any) { errors.push(`đọc bookings từ DB: ${e.message}`) }
 
-    return NextResponse.json({ ok: true, cameras, bookings, errors })
+    // Lưu last_sync_at để lần sau chỉ upload record mới hơn
+    await pool.query("UPDATE firebase_sync_config SET last_sync_at=NOW() WHERE id=1")
+
+    return NextResponse.json({ ok: true, cameras, bookings, skipped, errors })
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 })
   }

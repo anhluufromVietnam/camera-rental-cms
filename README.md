@@ -1,30 +1,36 @@
-# Remix of Camera rental CMS
+# Camera Rental CMS
 
-*Automatically synced with your [v0.app](https://v0.app) deployments*
-
-[![Deployed on Vercel](https://img.shields.io/badge/Deployed%20on-Vercel-black?style=for-the-badge&logo=vercel)](https://vercel.com/anhluufromvietnams-projects/v0-remix-of-camera-rental-cms)
-[![Built with v0](https://img.shields.io/badge/Built%20with-v0.app-black?style=for-the-badge)](https://v0.app/chat/projects/0PkBc70U3nn)
+- **Version:** 0.1.0
+- **Updated:** 2026-12-18
 
 ## Overview
 
-This repository will stay in sync with your deployed chats on [v0.app](https://v0.app).
-Any changes you make to your deployed app will be automatically pushed to this repository from [v0.app](https://v0.app).
+Camera rental management application built with Next.js, React, and PostgreSQL. It provides camera inventory, branch management, public bookings, gallery management, and payment settings.
 
-## Deployment
+## Project links
 
-Your project is live at:
+- Deployment: [Vercel](https://vercel.com/anhluufromvietnams-projects/v0-remix-of-camera-rental-cms)
+- Project editor: [v0.app](https://v0.app/chat/projects/0PkBc70U3nn)
 
-**[https://vercel.com/anhluufromvietnams-projects/v0-remix-of-camera-rental-cms](https://vercel.com/anhluufromvietnams-projects/v0-remix-of-camera-rental-cms)**
+## Development
 
-## Build your app
+```bash
+npm install
+npm run dev
+```
 
-Continue building your app on:
+Available scripts:
 
-**[https://v0.app/chat/projects/0PkBc70U3nn](https://v0.app/chat/projects/0PkBc70U3nn)**
+- `npm run build` — create a production build.
+- `npm run start` — start the production server.
+- `npm run lint` — run the configured Next.js lint command.
 
-## How It Works
+Configure database and any remaining Firebase integration through the deployment environment. Do not commit credentials or environment files.
 
-1. Create and modify your project using [v0.app](https://v0.app)
-2. Deploy your chats from the v0 interface
-3. Changes are automatically pushed to this repository
-4. Vercel deploys the latest version from this repository
+## Update history
+
+### 2026-12-18 — 0.1.0
+
+- Moved the branch, camera, booking, gallery, and payment-settings UI data flows to PostgreSQL-backed API routes.
+- Added PostgreSQL API routes for branches, gallery items, and settings; normalized collection API responses for both arrays and ID-keyed objects.
+- Updated the Firebase export endpoint to track its last sync time and report skipped unchanged records.

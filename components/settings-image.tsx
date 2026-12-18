@@ -1,8 +1,6 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { ref, get, set } from "firebase/database"
-import { db } from "@/firebase.config"
 import { useBranch } from "@/components/branch-context"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -67,16 +65,14 @@ export function SettingsImage() {
 
   const fetchSettings = async () => {
     try {
-      const settingsRef = ref(db, selectedBranchId ? `settings/${selectedBranchId}` : "settings")
-      const snapshot = await get(settingsRef)
-      if (snapshot.exists()) {
-        const data = snapshot.val()
-        setQrUrl(data.qrUrl || "")
-        setBankName(data.bankName || "")
-        setAccountNumber(data.accountNumber || "")
-        setAccountHolder(data.accountHolder || "")
-        setPaymentSyntax(data.paymentSyntax || "")
-      }
+      const res = await fetch("/api/settings")
+      if (!res.ok) throw new Error()
+      const data = await res.json()
+      setQrUrl(data.qrUrl || "")
+      setBankName(data.bankName || "")
+      setAccountNumber(data.accountNumber || "")
+      setAccountHolder(data.accountHolder || "")
+      setPaymentSyntax(data.paymentSyntax || "")
     } catch (err) {
       console.error("Error fetching settings:", err)
     } finally {
@@ -114,13 +110,17 @@ export function SettingsImage() {
         setQrUrl(finalQrUrl)
       }
 
-      const settingsRef = ref(db, selectedBranchId ? `settings/${selectedBranchId}` : "settings")
-      await set(settingsRef, {
-        qrUrl: finalQrUrl,
-        bankName,
-        accountNumber,
-        accountHolder,
-        paymentSyntax,
+      await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: selectedBranchId || "main",
+          qrUrl: finalQrUrl,
+          bankName,
+          accountNumber,
+          accountHolder,
+          paymentSyntax,
+        }),
       })
 
       setQrFile(null)

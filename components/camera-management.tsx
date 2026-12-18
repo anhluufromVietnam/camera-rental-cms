@@ -31,8 +31,7 @@ import {
 import { Textarea } from "@/components/ui/textarea"
 import { Plus, Edit, Trash2, Package, X, Camera, TrendingUp, ChevronDown } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
-import { database } from "@/lib/firebase"
-import { ref, push, set, get, remove, update, onValue } from "firebase/database"
+import { useCollection } from "@/hooks/useApi"
 import { belongsToBranch, useBranch } from "@/components/branch-context"
 import { calculateCameraRevenue, type RevenuePeriod, type RevenueBookingDetail } from "@/lib/camera-revenue"
 import { cn } from "@/lib/utils"
@@ -94,62 +93,20 @@ export function CameraManagement() {
   const { toast } = useToast()
   const { selectedBranchId, mainBranchId } = useBranch()
 
-  // Load cameras
+  const { data: allCameras, refetch: refetchCameras } = useCollection<Camera>("/api/cameras")
+  const { data: allBookings } = useCollection<any>("/api/bookings")
+
   useEffect(() => {
-    const camerasRef = ref(database, "cameras")
-    const unsubscribe = onValue(camerasRef, (snapshot) => {
-      if (snapshot.exists()) {
-        const data = snapshot.val()
-        const list: Camera[] = Object.entries(data).map(([id, cam]: [string, any]) => ({
-          id,
-          ...cam,
-          images: cam.images || [],
-        })).filter((camera) => belongsToBranch(camera, selectedBranchId, mainBranchId))
-        setCameras(list)
-      } else {
-        setCameras([])
-      }
-    }, (error) => {
-      console.error("Firebase error:", error)
-      loadFromLocalStorage()
-    })
+    const list = allCameras
+      .map(c => ({ ...c, images: c.images || [] }))
+      .filter(c => belongsToBranch(c, selectedBranchId, mainBranchId))
+    setCameras(list)
+  }, [allCameras, selectedBranchId, mainBranchId])
 
-    const loadFromLocalStorage = () => {
-      try {
-        const saved = localStorage.getItem("cameras")
-        if (saved) setCameras(JSON.parse(saved))
-      } catch (e) {
-        console.error("Lỗi localStorage:", e)
-      }
-    }
-
-    return () => unsubscribe()
-  }, [selectedBranchId, mainBranchId])
-
-  // Load bookings để tính doanh thu theo máy
   useEffect(() => {
-    const bookingsRef = ref(database, "bookings")
-    const unsubscribe = onValue(bookingsRef, (snapshot) => {
-      if (snapshot.exists()) {
-        const data = snapshot.val()
-        const list = Object.entries(data).map(([id, v]: [string, any]) => ({
-          id,
-          cameraId: v?.cameraId || "",
-          cameraName: v?.cameraName || "",
-          customerName: v?.customerName || "",
-          totalAmount: Number(v?.totalAmount || 0),
-          status: v?.status || "pending",
-          createdAt: v?.createdAt || "",
-          branchId: v?.branchId,
-        })).filter((booking) => belongsToBranch(booking, selectedBranchId, mainBranchId))
-        setBookings(list)
-      } else {
-        setBookings([])
-      }
-    }, (error) => console.error("Firebase bookings error:", error))
-
-    return () => unsubscribe()
-  }, [selectedBranchId, mainBranchId])
+    const list = allBookings.filter(b => belongsToBranch(b, selectedBranchId, mainBranchId))
+    setBookings(list)
+  }, [allBookings, selectedBranchId, mainBranchId])
 
   // Doanh thu theo từng máy (đơn hoàn thành, theo ngày tạo đơn)
   const revenueByCamera = useMemo(() => {
@@ -169,61 +126,49 @@ export function CameraManagement() {
 
   const handleAddCamera = async (data: Omit<Camera, "id">) => {
     try {
-      const newRef = push(ref(database, "cameras"))
-      await set(newRef, {
-        ...data,
-        ...(selectedBranchId ? { branchId: selectedBranchId } : {}),
+      const id = crypto.randomUUID()
+      await fetch("/api/cameras", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...data, id, ...(selectedBranchId ? { branchId: selectedBranchId } : {}) }),
       })
       toast({ title: "Thành công", description: "Đã thêm máy ảnh" })
       setIsAddDialogOpen(false)
-    } catch (error) {
-      fallbackSave(data)
+      refetchCameras()
+    } catch (error: any) {
+      toast({ title: "Lỗi", description: error?.message, variant: "destructive" })
     }
   }
 
   const handleEditCamera = async (data: Omit<Camera, "id">) => {
     if (!editingCamera) return
     try {
-      await update(ref(database, `cameras/${editingCamera.id}`), data)
+      await fetch("/api/cameras", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...data, id: editingCamera.id }),
+      })
       toast({ title: "Thành công", description: "Đã cập nhật" })
       setEditingCamera(null)
-    } catch (error) {
-      fallbackUpdate(editingCamera.id, data)
+      refetchCameras()
+    } catch (error: any) {
+      toast({ title: "Lỗi", description: error?.message, variant: "destructive" })
     }
   }
 
   const handleDeleteCamera = async (id: string) => {
     if (!confirm("Xóa máy ảnh này?")) return
     try {
-      await remove(ref(database, `cameras/${id}`))
+      await fetch("/api/cameras", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      })
       toast({ title: "Thành công", description: "Đã xóa" })
-    } catch (error) {
-      fallbackDelete(id)
+      refetchCameras()
+    } catch (error: any) {
+      toast({ title: "Lỗi", description: error?.message, variant: "destructive" })
     }
-  }
-
-  const fallbackSave = (data: Omit<Camera, "id">) => {
-    const newCam = { ...data, id: Date.now().toString() }
-    const updated = [...cameras, newCam]
-    setCameras(updated)
-    localStorage.setItem("cameras", JSON.stringify(updated))
-    toast({ title: "Lưu tạm", description: "Đã lưu vào bộ nhớ cục bộ" })
-    setIsAddDialogOpen(false)
-  }
-
-  const fallbackUpdate = (id: string, data: Omit<Camera, "id">) => {
-    const updated = cameras.map(c => c.id === id ? { ...data, id } : c)
-    setCameras(updated)
-    localStorage.setItem("cameras", JSON.stringify(updated))
-    toast({ title: "Lưu tạm", description: "Đã cập nhật cục bộ" })
-    setEditingCamera(null)
-  }
-
-  const fallbackDelete = (id: string) => {
-    const updated = cameras.filter(c => c.id !== id)
-    setCameras(updated)
-    localStorage.setItem("cameras", JSON.stringify(updated))
-    toast({ title: "Lưu tạm", description: "Đã xóa cục bộ" })
   }
 
   const getRatePrice = (camera: Camera, type: string) => {

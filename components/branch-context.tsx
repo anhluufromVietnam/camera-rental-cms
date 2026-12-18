@@ -1,8 +1,6 @@
 "use client"
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react"
-import { onValue, ref } from "firebase/database"
-import { db } from "@/firebase.config"
+import { createContext, useContext, useEffect, useMemo, useState, useCallback } from "react"
 
 export interface Branch {
   id: string
@@ -21,6 +19,7 @@ interface BranchContextValue {
   mainBranchId: string | null
   loading: boolean
   selectBranch: (branchId: string) => void
+  refetchBranches: () => void
 }
 
 const BranchContext = createContext<BranchContextValue | null>(null)
@@ -30,27 +29,28 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
   const [selectedBranchId, setSelectedBranchId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
 
+  const fetchBranches = useCallback(async () => {
+    try {
+      const res = await fetch("/api/branches")
+      if (!res.ok) return
+      const list: Branch[] = await res.json()
+      list.sort((a, b) => Number(Boolean(b.isMain)) - Number(Boolean(a.isMain)) || a.name.localeCompare(b.name))
+      setBranches(list)
+    } catch {}
+    finally { setLoading(false) }
+  }, [])
+
   useEffect(() => {
     const savedBranchId = window.localStorage.getItem("selectedBranchId")
     if (savedBranchId) setSelectedBranchId(savedBranchId)
+    fetchBranches()
+    const interval = setInterval(fetchBranches, 30000)
+    return () => clearInterval(interval)
+  }, [fetchBranches])
 
-    return onValue(ref(db, "branches"), (snapshot) => {
-      const data = snapshot.val() || {}
-      const list: Branch[] = Object.entries(data).map(([id, value]) => ({
-        id,
-        ...(value as Omit<Branch, "id">),
-      }))
-
-      list.sort((a, b) => Number(Boolean(b.isMain)) - Number(Boolean(a.isMain)) || a.name.localeCompare(b.name))
-      setBranches(list)
-      setLoading(false)
-    }, () => setLoading(false))
-  }, [])
-
-  const mainBranchId = branches.find((branch) => branch.isMain)?.id || branches[0]?.id || null
-  const activeBranchId = selectedBranchId && branches.some((branch) => branch.id === selectedBranchId)
-    ? selectedBranchId
-    : mainBranchId
+  const mainBranchId = branches.find(b => b.isMain)?.id || branches[0]?.id || null
+  const activeBranchId = selectedBranchId && branches.some(b => b.id === selectedBranchId)
+    ? selectedBranchId : mainBranchId
 
   const selectBranch = (branchId: string) => {
     setSelectedBranchId(branchId)
@@ -60,11 +60,12 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo(() => ({
     branches,
     selectedBranchId: activeBranchId,
-    selectedBranch: branches.find((branch) => branch.id === activeBranchId) || null,
+    selectedBranch: branches.find(b => b.id === activeBranchId) || null,
     mainBranchId,
     loading,
     selectBranch,
-  }), [branches, activeBranchId, mainBranchId, loading])
+    refetchBranches: fetchBranches,
+  }), [branches, activeBranchId, mainBranchId, loading, fetchBranches])
 
   return <BranchContext.Provider value={value}>{children}</BranchContext.Provider>
 }

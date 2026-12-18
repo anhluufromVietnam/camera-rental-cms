@@ -3,8 +3,6 @@
 import type React from "react"
 
 import { useState, useEffect } from "react"
-import { ref as dbRef, set, get, remove } from "firebase/database"
-import { database } from "@/lib/firebase"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -31,24 +29,13 @@ export function GalleryManagement() {
 
   const loadImages = async () => {
     try {
-      const galleryRef = dbRef(database, "gallery")
-      const snapshot = await get(galleryRef)
-
-      if (snapshot.exists()) {
-        const data = snapshot.val()
-        const imageList = Object.keys(data).map((key) => ({
-          id: key,
-          ...data[key],
-        }))
-        setImages(imageList.sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()))
-      }
+      const res = await fetch("/api/gallery")
+      if (!res.ok) throw new Error("Load failed")
+      const data: GalleryImage[] = await res.json()
+      setImages(data.sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()))
     } catch (error) {
       console.error("Error loading images:", error)
-      toast({
-        title: "Lỗi",
-        description: "Không thể tải danh sách ảnh",
-        variant: "destructive",
-      })
+      toast({ title: "Lỗi", description: "Không thể tải danh sách ảnh", variant: "destructive" })
     } finally {
       setLoading(false)
     }
@@ -71,14 +58,13 @@ export function GalleryManagement() {
       
       const data = await res.json()
       
-      // Save metadata to Realtime Database
+      // Save metadata to Postgres
       for (let i = 0; i < data.urls.length; i++) {
-        const timestamp = Date.now()
-        const imageId = `img_${timestamp}_${i}`
-        await set(dbRef(database, `gallery/${imageId}`), {
-          url: data.urls[i],
-          name: files[i].name,
-          uploadedAt: new Date().toISOString(),
+        const imageId = `img_${Date.now()}_${i}`
+        await fetch("/api/gallery", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: imageId, url: data.urls[i], caption: files[i].name }),
         })
       }
 
@@ -111,8 +97,12 @@ export function GalleryManagement() {
         body: JSON.stringify({ url: image.url }),
       })
 
-      // Delete from Database
-      await remove(dbRef(database, `gallery/${image.id}`))
+      // Delete from Postgres
+      await fetch("/api/gallery", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: image.id }),
+      })
 
       toast({
         title: "Đã xóa",

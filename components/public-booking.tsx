@@ -2,8 +2,6 @@
 
 import { useState, useEffect } from "react"
 import { useRouter } from "next/navigation"
-import { get, ref, onValue, push } from "firebase/database"
-import { db } from "@/firebase.config"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -161,26 +159,20 @@ export function PublicBooking() {
   }
 
   useEffect(() => {
-    return onValue(ref(db, "branches"), (snapshot) => {
-      const data = snapshot.val() || {}
-      const list: BranchType[] = Object.entries(data).map(([id, value]) => ({
-        id,
-        ...(value as Omit<BranchType, "id">),
-      }))
+    fetch("/api/branches").then(r => r.json()).then((list: BranchType[]) => {
       list.sort((a, b) => Number(Boolean(b.isMain)) - Number(Boolean(a.isMain)) || a.name.localeCompare(b.name))
       setBranches(list)
-
       const queryBranchId = new URLSearchParams(window.location.search).get("branchId")
-      const validBranchId = queryBranchId && list.some((branch) => branch.id === queryBranchId)
+      const validBranchId = queryBranchId && list.some(b => b.id === queryBranchId)
         ? queryBranchId
-        : list.find((branch) => branch.isMain)?.id || list[0]?.id || null
+        : list.find(b => b.isMain)?.id || list[0]?.id || null
       setSelectedBranchId(validBranchId)
       if (validBranchId && validBranchId !== queryBranchId) {
         const currentPath = window.location.pathname || "/booking"
         router.replace(`${currentPath}?branchId=${encodeURIComponent(validBranchId)}`, { scroll: false })
       }
       setBranchesLoading(false)
-    }, () => setBranchesLoading(false))
+    }).catch(() => setBranchesLoading(false))
   }, [router])
 
   useEffect(() => {
@@ -194,71 +186,46 @@ export function PublicBooking() {
 
   // Fetch all active cameras
   useEffect(() => {
-    const camerasRef = ref(db, "cameras")
-
-    const unsubscribe = onValue(camerasRef, (snapshot) => {
-      const camerasData = snapshot.exists() ? snapshot.val() : {}
-
-      const cameraList = Object.entries(camerasData)
-        .map(([id, camValue]) => {
-          const cam = camValue as Omit<CameraType, "id">
-          return { id, ...cam }
-        })
-        .filter((c) => {
-          const belongsToSelectedBranch = !selectedBranchId ||
-            c.branchId === selectedBranchId ||
-            (!c.branchId && selectedBranchId === mainBranchId)
-          return belongsToSelectedBranch && c.status === "active" && c.available === 1
-        })
-
+    if (!selectedBranchId) return
+    fetch("/api/cameras").then(r => r.json()).then((data: Record<string, any>) => {
+      const cameraList = Object.values(data).filter((c: any) => {
+        const belongsToSelectedBranch = !selectedBranchId ||
+          c.branchId === selectedBranchId ||
+          (!c.branchId && selectedBranchId === mainBranchId)
+        return belongsToSelectedBranch && c.status === "active" && c.available === 1
+      })
       setCameras(cameraList)
-    })
-    return unsubscribe
+    }).catch(() => setCameras([]))
   }, [selectedBranchId, mainBranchId])
 
   // Fetch all bookings and compute booked dates per camera
-  // Fetch all bookings and compute booked periods per camera (modified)
   useEffect(() => {
-    const bookingsRef = ref(db, "bookings")
     setHistoryStatus("loading")
-
-    const unsubscribe = onValue(bookingsRef, (snapshot) => {
-      const bookingsData = snapshot.exists() ? snapshot.val() : {}
-      // Customer history spans branches; availability below remains branch-specific.
-      setCustomerHistory(Object.entries(bookingsData).map(([id, value]) => {
-        const booking = value as CustomerBookingHistory | null
-        return { id, customerPhone: booking?.customerPhone, status: booking?.status }
-      }))
+    fetch("/api/bookings").then(r => r.json()).then((bookingsData: Record<string, any>) => {
+      const allBookings = Object.values(bookingsData)
+      setCustomerHistory(allBookings.map((b: any) => ({
+        id: b.id, customerPhone: b.customerPhone, status: b.status
+      })))
       setHistoryStatus("ready")
       const bookedMap: Record<string, BookedPeriod[]> = {}
-
-      Object.values(bookingsData).forEach((b: any) => {
+      allBookings.forEach((b: any) => {
         if (!b || !["pending", "confirmed", "active", "overtime"].includes(b.status)) return
         const belongsToSelectedBranch = !selectedBranchId ||
           b.branchId === selectedBranchId ||
           (!b.branchId && selectedBranchId === mainBranchId)
-        if (!belongsToSelectedBranch) return
-        if (!b.startDate || !b.endDate) return // Skip invalid
-
+        if (!belongsToSelectedBranch || !b.startDate || !b.endDate) return
         const cameraId = b.cameraId
         if (!bookedMap[cameraId]) bookedMap[cameraId] = []
-
         bookedMap[cameraId].push({
           startDate: new Date(b.startDate),
           endDate: new Date(b.endDate),
-          startTime: b.startTime || '00:00', // Default full day if missing
+          startTime: b.startTime || '00:00',
           endTime: b.endTime || '23:59',
           status: b.status
         })
       })
-
       setBookedPeriodsByCamera(bookedMap)
-    }, () => {
-      setCustomerHistory([])
-      setHistoryStatus("error")
-    })
-
-    return () => unsubscribe()
+    }).catch(() => { setCustomerHistory([]); setHistoryStatus("error") })
   }, [selectedBranchId, mainBranchId])
 
     // Filter available cameras dựa trên thời gian tuyệt đối
@@ -395,12 +362,12 @@ export function PublicBooking() {
       const pricing = getPricingInfo(); // Lấy thông tin giá mới nhất
 
     try {
-      // Recheck history immediately before saving; a cancelled prior order cannot waive the deposit.
-      const historySnapshot = await get(ref(db, "bookings"))
-      const latestHistory = Object.entries(historySnapshot.val() || {}).map(([id, value]) => {
-        const booking = value as CustomerBookingHistory | null
-        return { id, customerPhone: booking?.customerPhone, status: booking?.status }
-      })
+      // Recheck history immediately before saving
+      const latestRes = await fetch("/api/bookings")
+      const latestData: Record<string, any> = await latestRes.json()
+      const latestHistory = Object.values(latestData).map((b: any) => ({
+        id: b.id, customerPhone: b.customerPhone, status: b.status
+      }))
       const priorBooking = findReturningCustomerBooking(latestHistory, bookingForm.customerPhone)
       if (!priorBooking && (isReturningCustomer || !depositMethods.includes(bookingForm.depositMethod))) {
         setCustomerHistory(latestHistory)
@@ -433,7 +400,12 @@ export function PublicBooking() {
         ...(selectedBranchId ? { branchId: selectedBranchId } : {}),
       }
 
-      await push(ref(db, "bookings"), newBooking)
+      const bookingId = crypto.randomUUID()
+      await fetch("/api/bookings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...newBooking, id: bookingId }),
+      })
       setShowSuccess(true)
       resetForm()
       setTimeout(() => {
@@ -502,20 +474,15 @@ export function PublicBooking() {
   useEffect(() => {
     const fetchPaymentInfo = async () => {
       try {
-        const branchSettings = selectedBranchId
-          ? await get(ref(db, `settings/${selectedBranchId}`))
-          : null
-        const snapshot = branchSettings?.exists()
-          ? branchSettings
-          : await get(ref(db, "settings"))
-        if (snapshot.exists()) {
-          setPaymentInfo(snapshot.val() as PaymentInfo)
+        const res = await fetch("/api/settings")
+        if (res.ok) {
+          const data = await res.json()
+          if (data && Object.keys(data).length > 0) setPaymentInfo(data as PaymentInfo)
         }
       } catch (error) {
         console.error("Lỗi khi lấy payment info:", error)
       }
     }
-
     fetchPaymentInfo()
   }, [selectedBranchId])
 

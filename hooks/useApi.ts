@@ -12,7 +12,9 @@ export function useCollection<T>(url: string, interval = 30000) {
       const res = await fetch(url)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const json = await res.json()
-      setData(json)
+      // API có thể trả về array hoặc object {id: {...}} -- normalize về array
+      const arr = Array.isArray(json) ? json : Object.values(json)
+      setData(arr)
       setError(null)
     } catch (e: any) {
       setError(e.message)
